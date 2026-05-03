@@ -1,0 +1,152 @@
+---
+title: "Almgren-Chriss : Monte Carlo Simulation"
+author: "Dimitri Bucaille"
+date: ""
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Almgren-Chriss model: optimal execution
+
+Reproduction of Figures 1 and 2 from the article.
+
+## 1) Model parameters (Table 1)
+
+```{r parameters, echo=FALSE}
+X     <- 100      # Initial position (shares to sell)
+S0    <- 50       # Initial price
+T     <- 1        # Time horizon
+N     <- 20       # Number of periods
+sigma <- 0.3      # Volatility
+eps   <- 0.005    # Temporary impact coefficient (epsilon)
+gam   <- 0.002    # Permanent impact coefficient (gamma)
+
+tau <- T / N      # Length of one period
+```
+
+## 2) Optimal trajectory (Theorem 4.2)
+
+For a given lambda, returns the vector (x_0, x_1, ..., x_N).
+
+```{r trajectory, echo=FALSE}
+trajectoire <- function(lambda) {
+  k <- 0:N
+
+  if (lambda == 0) {
+    # TWAP case: linear trajectory
+    return(X * (1 - k / N))
+  }
+
+  # Compute kappa then kappa_tilde
+  kappa  <- 1 + lambda * sigma^2 * tau^2 / (2 * eps + gam * tau)
+  ktilde <- acosh(kappa)
+
+  # Closed-form formula with hyperbolic sines
+  X * sinh(ktilde * (N - k)) / sinh(ktilde * N)
+}
+```
+
+# FIGURE 1: optimal trajectories for different lambdas
+
+```{r figure1, echo=FALSE}
+temps   <- seq(0, T, length.out = N + 1)
+lambdas <- c(0, 0.5, 2, 10)
+cols    <- c("blue", "orange", "darkgreen", "red")
+ltys    <- c(1, 2, 3, 4)
+
+# First curve
+plot(temps, trajectoire(lambdas[1]),
+     type = "l", lwd = 2,
+     col = cols[1], lty = ltys[1],
+     xlab = "Time t", ylab = "Holdings x(t)",
+     main = "Optimal Trajectories for Different Risk Aversions",
+     ylim = c(0, X))
+
+# Other curves
+for (i in 2:length(lambdas)) {
+  lines(temps, trajectoire(lambdas[i]),
+        col = cols[i], lty = ltys[i], lwd = 2)
+}
+
+# Legend in the top-right corner
+legend("topright",
+       legend = c(expression("TWAP (" * lambda * " = 0)"),
+                  expression(lambda * " = 0.5"),
+                  expression(lambda * " = 2"),
+                  expression(lambda * " = 10")),
+       col = cols,
+       lty = ltys,
+       lwd = 2,
+       cex = 0.9,
+       bty = "o")
+```
+
+# FIGURE 2: efficient frontier (Monte Carlo simulation)
+
+## 3) Simulating the IS for a given trajectory
+
+```{r simulator, echo=FALSE}
+simuler_IS <- function(x_traj, n_paths) {
+
+  # Quantities sold at each period
+  n_k <- -diff(x_traj)        # n_k = x_{k-1} - x_k
+  v_k <- n_k / tau            # selling rate
+
+  IS <- numeric(n_paths)      # vector of simulated IS
+
+  for (p in 1:n_paths) {
+
+    xi        <- rnorm(N)     # iid Gaussian shocks
+    S_courant <- S0           # initial price
+    S_exec    <- numeric(N)   # execution price
+
+    for (k in 1:N) {
+      # Price shock
+      S_courant <- S_courant + sigma * sqrt(tau) * xi[k]
+      # Execution price (equation 3)
+      S_exec[k] <- S_courant - gam * v_k[k] - eps * v_k[k]
+      # Update: keep the permanent impact
+      S_courant <- S_courant - gam * v_k[k]
+    }
+
+    # Implementation Shortfall (equation 4)
+    IS[p] <- X * S0 - sum(n_k * S_exec)
+  }
+
+  IS
+}
+```
+
+## 4) Compute mean and standard deviation for several lambdas
+
+```{r frontier-loop, echo=FALSE}
+lambdas_front <- c(0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.7, 0.9,
+                   1.2, 1.5, 2, 3, 4, 5, 7, 10, 15, 20, 25, 30, 40, 50)
+n_paths       <- 80000       
+
+esp <- numeric(length(lambdas_front))    # E[IS]
+ect <- numeric(length(lambdas_front))    # standard deviation
+
+set.seed(42)
+
+for (i in seq_along(lambdas_front)) {
+  cat("lambda =", lambdas_front[i], "...\n")
+  x_lam   <- trajectoire(lambdas_front[i])
+  IS_vec  <- simuler_IS(x_lam, n_paths)
+  esp[i]  <- mean(IS_vec)
+  ect[i]  <- sd(IS_vec)
+}
+```
+
+## 5) Plot the efficient frontier
+
+```{r figure2, echo=FALSE}
+plot(ect, esp,
+     type = "b", pch = 19, cex = 0.6, lwd = 1.2, col = "darkblue",
+     xlab = "Std(IS) - Execution Risk",
+     ylab = "E[IS] - Expected Cost",
+     main = "Efficient Frontier of Execution")
+```
